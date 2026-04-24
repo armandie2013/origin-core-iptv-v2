@@ -1,1 +1,7 @@
 2026/04/20 22:48:21 [emerg] 15504#15528: CreateDirectory() "C:\Users\Diego\Desktop\origin-core-iptv-v2\nginx\temp/client_body_temp" failed (3: El sistema no puede encontrar la ruta especificada)
+2026/04/21 08:29:17 [emerg] 25592#18732: CreateFile() "C:/Users/Diego/Desktop/origin-core-iptv-v2/nginx/logs/nginx.pid" failed (3: El sistema no puede encontrar la ruta especificada)
+2026/04/21 08:33:29 [emerg] 19156#11696: CreateDirectory() "C:\Users\arman\OneDrive\Desktop\origin-core-iptv-v2\nginx\temp/client_body_temp" failed (3: El sistema no puede encontrar la ruta especificada)
+2026/04/21 10:14:41 [notice] 1380#16104: signal process started
+2026/04/21 10:21:37 [notice] 13688#9572: signal process started
+2026/04/21 10:35:10 [notice] 5908#26244: signal process started
+2026/04/21 10:42:28 [notice] 17780#11404: signal process started
