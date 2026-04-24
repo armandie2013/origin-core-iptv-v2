@@ -1,22 +1,24 @@
-import { ChildProcessWithoutNullStreams } from "child_process";
+import { ChildProcess } from "child_process";
+
+export type ActiveStreamStatus = "starting" | "running" | "stopped" | "error";
 
 export type ActiveStream = {
   channelId: string;
   sourceUrl: string;
-  process: ChildProcessWithoutNullStreams;
   startedAt: number;
-  status: "starting" | "running" | "stopped" | "error";
+  status: ActiveStreamStatus;
+  process: ChildProcess;
 };
 
 const activeStreams = new Map<string, ActiveStream>();
 
-export function getActiveStream(channelId: string) {
-  return activeStreams.get(channelId) || null;
-}
-
 export function setActiveStream(stream: ActiveStream) {
   activeStreams.set(stream.channelId, stream);
   return stream;
+}
+
+export function getActiveStream(channelId: string) {
+  return activeStreams.get(channelId) || null;
 }
 
 export function removeActiveStream(channelId: string) {
@@ -25,22 +27,27 @@ export function removeActiveStream(channelId: string) {
 
 export function updateActiveStreamStatus(
   channelId: string,
-  status: ActiveStream["status"]
+  status: ActiveStreamStatus
 ) {
-  const current = activeStreams.get(channelId);
-  if (!current) return null;
+  const existing = activeStreams.get(channelId);
 
-  current.status = status;
-  activeStreams.set(channelId, current);
-  return current;
+  if (!existing) return null;
+
+  const updated: ActiveStream = {
+    ...existing,
+    status,
+  };
+
+  activeStreams.set(channelId, updated);
+  return updated;
 }
 
 export function listActiveStreams() {
-  return Array.from(activeStreams.values()).map((stream) => ({
-    channelId: stream.channelId,
-    sourceUrl: stream.sourceUrl,
-    startedAt: new Date(stream.startedAt).toISOString(),
-    status: stream.status,
-    pid: stream.process.pid,
+  return Array.from(activeStreams.values()).map((item) => ({
+    channelId: item.channelId,
+    sourceUrl: item.sourceUrl,
+    startedAt: new Date(item.startedAt).toISOString(),
+    status: item.status,
+    pid: item.process.pid ?? null,
   }));
 }

@@ -7,6 +7,14 @@ import {
   setProxyChannel,
 } from "../services/proxy-registry.service";
 
+function getParamAsString(value: string | string[] | undefined) {
+  if (Array.isArray(value)) {
+    return value[0]?.trim() || "";
+  }
+
+  return typeof value === "string" ? value.trim() : "";
+}
+
 export function listProxyChannelsController(_req: Request, res: Response) {
   return res.status(200).json({
     ok: true,
@@ -45,7 +53,7 @@ export function startProxyChannelController(req: Request, res: Response) {
 }
 
 export function stopProxyChannelController(req: Request, res: Response) {
-  const { channelId } = req.params;
+  const channelId = getParamAsString(req.params.channelId);
 
   if (!channelId) {
     return res.status(400).json({
