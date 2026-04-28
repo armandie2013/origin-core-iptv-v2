@@ -118,7 +118,7 @@ export async function panelController(_req: Request, res: Response) {
     }
 
     .page {
-      width: min(1400px, calc(100% - 24px));
+      width: min(1280px, calc(100% - 28px));
       margin: 0 auto;
       padding: 18px 0 28px;
     }
