@@ -430,7 +430,7 @@ export async function panelController(_req: Request, res: Response) {
     }
 
     .table-current-clients col.col-canal {
-      width: 42%;
+      width: 38%;
     }
 
     .table-current-clients col.col-cliente {
@@ -438,11 +438,23 @@ export async function panelController(_req: Request, res: Response) {
     }
 
     .table-current-clients col.col-conectado {
-      width: 13%;
+      width: 17%;
     }
 
     .table-current-clients col.col-trafico {
       width: 15%;
+    }
+
+    .table-current-clients th.col-nowrap,
+    .table-current-clients td.col-nowrap {
+      white-space: nowrap;
+      word-break: normal;
+      overflow-wrap: normal;
+    }
+
+    .table-current-clients td.col-conectado-cell,
+    .table-current-clients td.col-trafico-cell {
+      font-variant-numeric: tabular-nums;
     }
 
     .table-top-streams col.col-uri {
@@ -720,8 +732,8 @@ export async function panelController(_req: Request, res: Response) {
               <tr>
                 <th>Canal</th>
                 <th>Cliente</th>
-                <th>Conectado</th>
-                <th>Tráfico</th>
+                <th class="col-nowrap">Conectado</th>
+                <th class="col-nowrap">Tráfico</th>
               </tr>
             </thead>
             <tbody>
@@ -734,8 +746,8 @@ export async function panelController(_req: Request, res: Response) {
                             <tr>
                               <td class="uri">/proxy/${escapeHtml(channel.channelId)}.ts</td>
                               <td>${escapeHtml(getClientLabel(client.ip, client.edgeCode))}</td>
-                              <td>${formatDuration(client.secondsConnected)}</td>
-                              <td>${formatBytes(client.bytesSent)}</td>
+                              <td class="col-nowrap col-conectado-cell">${formatDuration(client.secondsConnected)}</td>
+                              <td class="col-nowrap col-trafico-cell">${formatBytes(client.bytesSent)}</td>
                             </tr>
                           `
                         )
