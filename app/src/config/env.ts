@@ -48,9 +48,16 @@ export const env = {
    * Relay interno:
    * - El Origin abre una sola conexión a la fuente por canal.
    * - Edges/clientes se cuelgan de ese flujo local.
-   * - Por ahora los canales quedan abiertos/calientes.
+   * - RELAY_IDLE_CLOSE_MS controla cuándo cerrar canales sin clientes.
+   *
+   * RELAY_IDLE_CLOSE_MS=0
+   *   No cierra nunca canales sin clientes.
+   *
+   * RELAY_IDLE_CLOSE_MS=10800000
+   *   Cierra canales sin clientes después de 3 horas.
    */
   RELAY_RECONNECT_MS: Number(process.env.RELAY_RECONNECT_MS || 3000),
+  RELAY_IDLE_CLOSE_MS: Number(process.env.RELAY_IDLE_CLOSE_MS || 0),
 
   /**
    * Para identificar Edges conocidos en el panel.

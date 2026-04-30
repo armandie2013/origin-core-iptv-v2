@@ -19,6 +19,7 @@ type OriginRelayChannel = {
   sourceUrl: string;
   createdAt: Date;
   lastClientAt?: Date;
+  lastIdleAt?: Date;
   lastChunkAt?: Date;
   lastReconnectAt?: Date;
   lastError?: string;
@@ -29,6 +30,7 @@ type OriginRelayChannel = {
   upstreamReq?: ClientRequest;
   upstreamRes?: IncomingMessage;
   reconnectTimer?: NodeJS.Timeout;
+  idleCloseTimer?: NodeJS.Timeout;
 
   started: boolean;
   connecting: boolean;
@@ -48,6 +50,10 @@ export type OriginRelayChannelStats = {
   createdAt: string;
   uptimeSeconds: number;
   lastClientAt?: string;
+  lastIdleAt?: string;
+  idleSeconds: number;
+  idleCloseEnabled: boolean;
+  idleCloseMs: number;
   lastChunkAt?: string;
   lastReconnectAt?: string;
   lastError?: string;
@@ -141,6 +147,7 @@ class OriginRelayManager {
   attachClient(channelId: string, req: Request, res: Response) {
     const channel = this.getOrCreateChannel(channelId);
 
+    this.clearIdleCloseTimer(channel);
     this.ensureStarted(channel);
 
     const ip = getClientIp(req);
@@ -160,6 +167,7 @@ class OriginRelayManager {
 
     channel.clients.set(clientId, client);
     channel.lastClientAt = new Date();
+    channel.lastIdleAt = undefined;
 
     res.statusCode = 200;
     res.setHeader("Content-Type", "video/mp2t");
@@ -176,7 +184,7 @@ class OriginRelayManager {
     }
 
     const removeClient = () => {
-      channel.clients.delete(clientId);
+      this.removeClient(channel, clientId);
     };
 
     req.on("close", removeClient);
@@ -199,6 +207,8 @@ class OriginRelayManager {
     totalReconnects: number;
     totalBytesFromSource: number;
     totalBytesToClients: number;
+    idleCloseEnabled: boolean;
+    idleCloseMs: number;
     channels: OriginRelayChannelStats[];
   } {
     const channels = Array.from(this.channels.values()).map((channel) => {
@@ -221,6 +231,10 @@ class OriginRelayManager {
         createdAt: channel.createdAt.toISOString(),
         uptimeSeconds: secondsSince(channel.createdAt),
         lastClientAt: nowIso(channel.lastClientAt),
+        lastIdleAt: nowIso(channel.lastIdleAt),
+        idleSeconds: channel.lastIdleAt ? secondsSince(channel.lastIdleAt) : 0,
+        idleCloseEnabled: env.RELAY_IDLE_CLOSE_MS > 0,
+        idleCloseMs: env.RELAY_IDLE_CLOSE_MS,
         lastChunkAt: nowIso(channel.lastChunkAt),
         lastReconnectAt: nowIso(channel.lastReconnectAt),
         lastError: channel.lastError,
@@ -256,6 +270,8 @@ class OriginRelayManager {
       totalReconnects: channels.reduce((sum, channel) => sum + channel.reconnects, 0),
       totalBytesFromSource: channels.reduce((sum, channel) => sum + channel.bytesFromSource, 0),
       totalBytesToClients: channels.reduce((sum, channel) => sum + channel.bytesToClients, 0),
+      idleCloseEnabled: env.RELAY_IDLE_CLOSE_MS > 0,
+      idleCloseMs: env.RELAY_IDLE_CLOSE_MS,
       channels: channels.sort((a, b) => b.clientCount - a.clientCount || a.channelId.localeCompare(b.channelId)),
     };
   }
@@ -302,7 +318,7 @@ class OriginRelayManager {
   }
 
   private connectToSource(channel: OriginRelayChannel) {
-    if (channel.connecting || channel.sourceConnected) {
+    if (channel.stopped || channel.connecting || channel.sourceConnected) {
       return;
     }
 
@@ -351,7 +367,7 @@ class OriginRelayManager {
 
           for (const clientStream of channel.clients.values()) {
             if (clientStream.res.destroyed || clientStream.res.writableEnded) {
-              channel.clients.delete(clientStream.id);
+              this.removeClient(channel, clientStream.id);
               continue;
             }
 
@@ -360,17 +376,23 @@ class OriginRelayManager {
               clientStream.bytesSent += chunk.length;
               channel.bytesToClients += chunk.length;
             } catch {
-              channel.clients.delete(clientStream.id);
+              this.removeClient(channel, clientStream.id);
             }
           }
 
           /**
-           * Si no hay clientes/edges, descartamos los chunks,
-           * pero NO cerramos la fuente. Así el canal queda caliente.
+           * Si no hay clientes/edges:
+           * - RELAY_IDLE_CLOSE_MS=0 mantiene el canal caliente siempre.
+           * - RELAY_IDLE_CLOSE_MS>0 lo cierra después del tiempo configurado.
            */
+          if (channel.clients.size === 0) {
+            this.scheduleIdleClose(channel);
+          }
         });
 
         sourceResponse.on("end", () => {
+          if (channel.stopped) return;
+
           channel.lastError = "La fuente cerró el stream";
           this.clearUpstream(channel);
           this.scheduleReconnect(channel);
@@ -385,6 +407,8 @@ class OriginRelayManager {
         });
 
         sourceResponse.on("error", (error) => {
+          if (channel.stopped) return;
+
           channel.lastError = error.message;
           this.clearUpstream(channel);
           this.scheduleReconnect(channel);
@@ -395,6 +419,8 @@ class OriginRelayManager {
     channel.upstreamReq = request;
 
     request.on("error", (error) => {
+      if (channel.stopped) return;
+
       channel.lastError = error.message;
       this.clearUpstream(channel);
       this.scheduleReconnect(channel);
@@ -406,6 +432,98 @@ class OriginRelayManager {
     });
 
     request.end();
+  }
+
+  private removeClient(channel: OriginRelayChannel, clientId: string) {
+    if (!channel.clients.has(clientId)) {
+      return;
+    }
+
+    channel.clients.delete(clientId);
+
+    if (channel.clients.size === 0) {
+      this.scheduleIdleClose(channel);
+    }
+  }
+
+  private scheduleIdleClose(channel: OriginRelayChannel) {
+    if (channel.stopped) {
+      return;
+    }
+
+    if (channel.clients.size > 0) {
+      this.clearIdleCloseTimer(channel);
+      return;
+    }
+
+    if (env.RELAY_IDLE_CLOSE_MS <= 0) {
+      channel.lastIdleAt = channel.lastIdleAt || new Date();
+      return;
+    }
+
+    if (channel.idleCloseTimer) {
+      return;
+    }
+
+    channel.lastIdleAt = new Date();
+
+    channel.idleCloseTimer = setTimeout(() => {
+      channel.idleCloseTimer = undefined;
+
+      const currentChannel = this.channels.get(channel.channelId);
+
+      if (!currentChannel) {
+        return;
+      }
+
+      if (currentChannel.clients.size > 0) {
+        currentChannel.lastIdleAt = undefined;
+        return;
+      }
+
+      this.stopChannel(currentChannel, `Canal cerrado por inactividad (${env.RELAY_IDLE_CLOSE_MS} ms sin clientes)`);
+    }, env.RELAY_IDLE_CLOSE_MS);
+  }
+
+  private clearIdleCloseTimer(channel: OriginRelayChannel) {
+    if (channel.idleCloseTimer) {
+      clearTimeout(channel.idleCloseTimer);
+      channel.idleCloseTimer = undefined;
+    }
+
+    channel.lastIdleAt = undefined;
+  }
+
+  private clearReconnectTimer(channel: OriginRelayChannel) {
+    if (channel.reconnectTimer) {
+      clearTimeout(channel.reconnectTimer);
+      channel.reconnectTimer = undefined;
+    }
+  }
+
+  private stopChannel(channel: OriginRelayChannel, message: string) {
+    channel.stopped = true;
+    channel.started = false;
+    channel.connecting = false;
+    channel.sourceConnected = false;
+    channel.lastError = message;
+
+    this.clearIdleCloseTimer(channel);
+    this.clearReconnectTimer(channel);
+    this.clearUpstream(channel);
+
+    for (const client of channel.clients.values()) {
+      try {
+        if (!client.res.destroyed && !client.res.writableEnded) {
+          client.res.end();
+        }
+      } catch {
+        // ignoramos errores al cerrar clientes
+      }
+    }
+
+    channel.clients.clear();
+    this.channels.delete(channel.channelId);
   }
 
   private clearUpstream(channel: OriginRelayChannel) {
@@ -438,6 +556,11 @@ class OriginRelayManager {
 
     channel.reconnectTimer = setTimeout(() => {
       channel.reconnectTimer = undefined;
+
+      if (channel.stopped) {
+        return;
+      }
+
       this.connectToSource(channel);
     }, env.RELAY_RECONNECT_MS);
   }
@@ -455,6 +578,7 @@ class OriginRelayManager {
 
     channel.clients.clear();
     channel.lastError = message;
+    this.scheduleIdleClose(channel);
   }
 }
 
